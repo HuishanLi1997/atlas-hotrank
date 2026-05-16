@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html class="atlas-theme" lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+<link rel="stylesheet" href="/assets/atlas-theme.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>热搜聚合 - Atlas</title>
+    <link rel="stylesheet" href="/hotrank/static/style.css">
+</head>
+<body>
+<script>
+(function(){
+  if(document.querySelector('.atlas-nav')) return;
+  var nav = document.createElement('nav');
+  nav.className = 'atlas-nav';
+  nav.innerHTML = '<div class="atlas-nav-inner"><a href="/" class="atlas-nav-logo">ATLAS</a><div class="atlas-nav-links"><a href="/">首页</a><a href="https://github.com/atlas" target="_blank">GitHub</a><button class="atlas-theme-toggle" onclick="AtlasTheme.toggle()" title="切换主题">🌙</button></div></div>';
+  document.body.insertBefore(nav, document.body.firstChild);
+  var spacer = document.createElement('div');
+  spacer.style.height = '60px';
+  document.body.insertBefore(spacer, nav.nextSibling);
+})();
+</script>
+    <div class="container">
+        <header>
+            <h1>🔥 实时热搜聚合</h1>
+            <div class="meta">
+                <span id="lastUpdate">正在加载...</span>
+            </div>
+            <div class="refresh-bar">
+                <button class="btn-refresh" id="refreshBtn" onclick="refreshData()">
+                    🔄 手动刷新
+                </button>
+                <span class="countdown" id="countdown">60秒后自动刷新</span>
+            </div>
+        </header>
+
+        <div class="boards">
+            <div class="board">
+                <div class="board-header weibo-header">
+                    <span class="icon">🧣</span>
+                    <h2>微博热搜</h2>
+                </div>
+                <div id="weiboList">
+                    <div class="empty">加载中...</div>
+                </div>
+            </div>
+
+            <div class="board">
+                <div class="board-header douyin-header">
+                    <span class="icon">🎵</span>
+                    <h2>抖音热搜</h2>
+                </div>
+                <div id="douyinList">
+                    <div class="empty">加载中...</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function getRankClass(rank) {
+            if (rank === 1) return 'top1';
+            if (rank === 2) return 'top2';
+            if (rank === 3) return 'top3';
+            return 'normal';
+        }
+
+        function getLabelClass(label) {
+            if (!label) return 'label-default';
+            const text = String(label).toLowerCase();
+            if (text.includes('新') || text.includes('new')) return 'label-new';
+            if (text.includes('热') || text.includes('hot')) return 'label-hot';
+            if (text.includes('荐') || text.includes('rec')) return 'label-recommend';
+            return 'label-default';
+        }
+
+        function formatHot(value) {
+            if (!value) return '';
+            if (value >= 10000) {
+                return (value / 10000).toFixed(1) + '万';
+            }
+            return String(value);
+        }
+
+        function renderList(containerId, items) {
+            const container = document.getElementById(containerId);
+            if (!items || items.length === 0) {
+                container.innerHTML = '<div class="empty">暂无数据</div>';
+                return;
+            }
+            container.innerHTML = items.map(item => `
+                <div class="item">
+                    <div class="rank ${getRankClass(item.rank)}">${item.rank}</div>
+                    <div class="info">
+                        <div class="keyword">${escapeHtml(item.keyword)}</div>
+                        <div class="hot">热度: ${formatHot(item.hot_value)}</div>
+                    </div>
+                    ${item.label ? `<span class="label ${getLabelClass(item.label)}">${escapeHtml(item.label)}</span>` : ''}
+                </div>
+            `).join('');
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        async function loadData() {
+            try {
+                const res = await fetch('/hotrank/api/data');
+                const data = await res.json();
+                renderList('weiboList', data.weibo);
+                renderList('douyinList', data.douyin);
+                if (data.last_update) {
+                    const date = new Date(data.last_update);
+                    document.getElementById('lastUpdate').textContent =
+                        '上次更新: ' + date.toLocaleString('zh-CN');
+                } else {
+                    document.getElementById('lastUpdate').textContent = '暂无数据，请点击刷新';
+                }
+            } catch (e) {
+                document.getElementById('lastUpdate').textContent = '加载失败: ' + e.message;
+            }
+        }
+
+        let autoRefreshTimer = null;
+        let countdownTimer = null;
+        let nextRefreshTime = Date.now() + 60000;
+
+        function updateCountdown() {
+            const el = document.getElementById('countdown');
+            const remaining = Math.max(0, Math.ceil((nextRefreshTime - Date.now()) / 1000));
+            el.textContent = remaining + '秒后自动刷新';
+        }
+
+        function startAutoRefresh() {
+            nextRefreshTime = Date.now() + 60000;
+            updateCountdown();
+            if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+            if (countdownTimer) clearInterval(countdownTimer);
+            countdownTimer = setInterval(updateCountdown, 1000);
+            autoRefreshTimer = setInterval(() => {
+                nextRefreshTime = Date.now() + 60000;
+                loadData();
+            }, 60000);
+        }
+
+        function stopAutoRefresh() {
+            if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+            if (countdownTimer) clearInterval(countdownTimer);
+        }
+
+        async function refreshData(silent = false) {
+            const btn = document.getElementById('refreshBtn');
+            btn.disabled = true;
+            const originalText = btn.innerHTML;
+            btn.innerHTML = '<span class="spinner"></span>刷新中...';
+            try {
+                const res = await fetch('/hotrank/api/refresh', { method: 'POST' });
+                const data = await res.json();
+                if (data.success) {
+                    await loadData();
+                    if (!silent && data.skipped) {
+                        // 手动触发但后端跳过了，静默处理
+                    }
+                } else if (!silent) {
+                    alert('刷新失败: ' + (data.error || '未知错误'));
+                }
+            } catch (e) {
+                if (!silent) alert('刷新失败: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = originalText;
+                nextRefreshTime = Date.now() + 60000;
+                updateCountdown();
+            }
+        }
+
+        // Page visibility: pause auto refresh when hidden
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                stopAutoRefresh();
+            } else {
+                loadData();
+                startAutoRefresh();
+            }
+        });
+
+        loadData();
+        startAutoRefresh();
+    </script>
+<footer class="atlas-footer"><div class="atlas-footer-inner"><p style="margin-bottom:8px;"><a href="https://beian.miit.gov.cn/" target="_blank">陕ICP备2026008411号</a></p><p>Copyright &copy; 2016-2026 Atlas. All rights reserved.</p></div></footer><script src="/assets/atlas-theme.js"></script>
+</body>
+</html>
